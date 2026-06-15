@@ -640,7 +640,7 @@ export default function App() {
   const [isReaderActive, setIsReaderActive] = useState<boolean>(false);
   
   // Custom reading configurations for interactive playground
-  const [fontSizeLevel, setFontSizeLevel] = useState<number>(3); // 1 = Tiny, 2 = Small, 3 = Medium, 4 = Large, 5 = X-Large, 6 = Huge, 7 = Gigantic
+  const [fontSizeLevel, setFontSizeLevel] = useState<number>(3); // 1 = Tiny, 2 = Small, 3 = Medium, 4 = Large, 5 = X-Large
   const [fontFamily, setFontFamily] = useState<"serif" | "sans" | "mono">("serif");
   const [marginSize, setMarginSize] = useState<"narrow" | "normal" | "wide">("normal");
   const [isContinuous, setIsContinuous] = useState<boolean>(true);
@@ -682,13 +682,11 @@ export default function App() {
 
   // Font Size Levels config mapped to safe Tailwind font class sizes and character page boundaries
   const FONT_SIZE_LEVELS = [
-    { level: 1, sizeLabel: "12px", className: "text-xs leading-relaxed", charLimit: 1100, label: "Tiny" },
-    { level: 2, sizeLabel: "14px", className: "text-sm leading-relaxed", charLimit: 900, label: "Small" },
-    { level: 3, sizeLabel: "16px", className: "text-base leading-relaxed", charLimit: 750, label: "Medium" },
-    { level: 4, sizeLabel: "18px", className: "text-lg leading-relaxed", charLimit: 580, label: "Large" },
-    { level: 5, sizeLabel: "20px", className: "text-xl leading-relaxed", charLimit: 450, label: "X-Large" },
-    { level: 6, sizeLabel: "24px", className: "text-2xl leading-relaxed", charLimit: 320, label: "Huge" },
-    { level: 7, sizeLabel: "30px", className: "text-3xl leading-relaxed", charLimit: 220, label: "Gigantic" },
+    { level: 1, sizeLabel: "12px", className: "text-xs leading-relaxed", charLimit: 1000, label: "Tiny" },
+    { level: 2, sizeLabel: "14px", className: "text-sm leading-relaxed", charLimit: 800, label: "Small" },
+    { level: 3, sizeLabel: "16px", className: "text-base leading-relaxed", charLimit: 650, label: "Medium" },
+    { level: 4, sizeLabel: "18px", className: "text-lg leading-relaxed", charLimit: 500, label: "Large" },
+    { level: 5, sizeLabel: "20px", className: "text-xl leading-relaxed", charLimit: 380, label: "X-Large" },
   ];
 
   const currentFontConfig = FONT_SIZE_LEVELS.find((f) => f.level === fontSizeLevel) || FONT_SIZE_LEVELS[2];
@@ -717,15 +715,37 @@ export default function App() {
       let endBoundary = Math.min(currentIndex + targetChars, length);
       
       if (endBoundary < length) {
-        // Look backwards to find a safe space/newline to prevent word splitting
-        let lastSpace = endBoundary;
-        while (lastSpace > currentIndex && !/\s/.test(inputText[lastSpace])) {
-          lastSpace--;
-        }
+        const segmentText = inputText.substring(currentIndex, endBoundary);
         
-        // If found within 75% of limit, split nicely
-        if (lastSpace > currentIndex + (targetChars * 0.75)) {
-          endBoundary = lastSpace;
+        // Find last sentence boundary (. ! ? followed by quote and/or space/newline)
+        // Also capture trailing spaces to include in the current page
+        const sentenceRegex = /[.!?][”"']?(?=\s|\r|\n)/g;
+        let lastSentenceMatch = -1;
+        let matchResult;
+        
+        while ((matchResult = sentenceRegex.exec(segmentText)) !== null) {
+          // Include the punctuation and look for following space characters to capture
+          let endIndex = matchResult.index + matchResult[0].length;
+          // Capture trailing spaces in the segment to avoid them clipping into the next page
+          while (endIndex < segmentText.length && /\s/.test(segmentText[endIndex])) {
+            endIndex++;
+          }
+          lastSentenceMatch = endIndex;
+        }
+
+        // If we found a valid sentence boundary that takes up at least 30% of our capacity, break the page there!
+        if (lastSentenceMatch > targetChars * 0.3) {
+          endBoundary = currentIndex + lastSentenceMatch;
+        } else {
+          // Fallback: Look backwards to find a safe space/newline to prevent word splitting
+          let lastSpace = endBoundary;
+          while (lastSpace > currentIndex && !/\s/.test(inputText[lastSpace])) {
+            lastSpace--;
+          }
+          
+          if (lastSpace > currentIndex + (targetChars * 0.6)) {
+            endBoundary = lastSpace;
+          }
         }
       }
       
@@ -923,20 +943,50 @@ export default function App() {
     xl: "text-lg sm:text-xl"
   };
 
-  const renderPageParagraphs = (pageText: string) => {
+  const renderPageParagraphs = (pageText: string, isPageShort: boolean = false) => {
     if (!pageText) return null;
     
     let paragraphs: string[] = [];
     if (isContinuous) {
-      // Split by double newlines to detect intentional user paragraphs ("unless specified")
-      // and for each paragraph, join single newlines with spaces.
-      const blocks = pageText.split(/(?:\r?\n\s*){2,}/);
-      paragraphs = blocks.map(block => {
-        return block
-          .replace(/\r?\n/g, " ") // join single newlines with space
-          .replace(/\s+/g, " ")   // collapse consecutive spaces
-          .trim();
-      }).filter(p => p.length > 0);
+      // Split the text into lines
+      const lines = pageText.split(/\r?\n/);
+      let currentParagraphLines: string[] = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (line === "") {
+          // Empty line guarantees a paragraph break
+          if (currentParagraphLines.length > 0) {
+            paragraphs.push(currentParagraphLines.join(" "));
+            currentParagraphLines = [];
+          }
+          continue;
+        }
+
+        if (currentParagraphLines.length === 0) {
+          currentParagraphLines.push(line);
+        } else {
+          const prevLine = currentParagraphLines[currentParagraphLines.length - 1].trim();
+          
+          // Detect sentence ending punctuation
+          const endsWithPunctuation = /[.!?:"”’']$/.test(prevLine);
+          // Short previous line indicates headers, dialogue, or manual line breaks
+          const isPrevLineShort = prevLine.length < 52;
+
+          if (endsWithPunctuation || isPrevLineShort) {
+            // High probability of a real paragraph transition!
+            paragraphs.push(currentParagraphLines.join(" "));
+            currentParagraphLines = [line];
+          } else {
+            // Continue assembling the same paragraph
+            currentParagraphLines.push(line);
+          }
+        }
+      }
+
+      if (currentParagraphLines.length > 0) {
+        paragraphs.push(currentParagraphLines.join(" "));
+      }
     } else {
       // Standard split by any single newline to preserve original linebreaks
       paragraphs = pageText
@@ -945,18 +995,34 @@ export default function App() {
         .filter(p => p.length > 0);
     }
     
+    // Calculate dynamic scaling for short pages
+    let customStyle: React.CSSProperties = {
+      textIndent: "2rem",
+      marginBottom: "1.25rem",
+      lineHeight: "1.7"
+    };
+
+    if (isPageShort) {
+      // Scale up the text size and line height proportionally to the missing text
+      const charRatio = currentFontConfig.charLimit / Math.max(1, pageText.length);
+      if (charRatio > 1.05 && charRatio <= 2.8) { // If it's more than 2.8x empty, it's just a few words, don't make it insanely huge
+        // We dramatically scale the font and spacing to fill the visual bounding box
+        const fontScale = Math.min(1.45, 1 + ((charRatio - 1) * 0.8));
+        const lineScale = Math.min(2.5, 1.7 + ((charRatio - 1) * 0.7));
+        customStyle = {
+          ...customStyle,
+          fontSize: `${fontScale}em`,
+          lineHeight: `${lineScale}`
+        };
+      }
+    }
+    
     return paragraphs.map((block, idx) => {
-      // We apply standard margin-bottom for space and text-indent for indentation.
-      // Inline styles are used to guarantee these typography qualities hold perfectly across zoom levels, font scale, or any custom display.
       return (
         <p
           key={idx}
-          className="text-justify indent-8"
-          style={{
-            textIndent: "2rem",
-            marginBottom: "1.25rem",
-            lineHeight: "1.7"
-          }}
+          className="text-justify indent-8 transition-all duration-300"
+          style={customStyle}
         >
           {block}
         </p>
@@ -966,13 +1032,13 @@ export default function App() {
 
   if (isReaderActive) {
     return (
-      <div className={`min-h-screen w-screen flex flex-col transition-colors duration-300 select-none antialiased ${
+      <div className={`h-screen w-screen flex flex-col transition-colors duration-300 select-none antialiased overflow-hidden ${
         isSimulatorDark 
           ? "bg-[#121212] text-[#E0E0E0]" 
           : "bg-[#FAF6EE] text-zinc-900"
       }`}>
         {/* IMMERSIVE READER CANVASES */}
-        <div className="flex-1 max-w-5xl mx-auto w-full p-4 sm:p-6 md:p-10 flex flex-col justify-between overflow-hidden relative">
+        <div className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 md:px-10 pt-2 pb-0 flex flex-col justify-between h-full overflow-hidden relative">
           
           {/* IMMERSIVE HEADER */}
           <div className={`flex items-center justify-between py-2.5 border-b select-none ${
@@ -1075,7 +1141,7 @@ export default function App() {
               <input
                 type="range"
                 min="1"
-                max="7"
+                max="5"
                 step="1"
                 value={fontSizeLevel}
                 onChange={(e) => setFontSizeLevel(parseInt(e.target.value, 10))}
@@ -1087,9 +1153,9 @@ export default function App() {
 
               <button 
                 onClick={() => {
-                  if (fontSizeLevel < 7) setFontSizeLevel(fontSizeLevel + 1);
+                  if (fontSizeLevel < 5) setFontSizeLevel(fontSizeLevel + 1);
                 }}
-                disabled={fontSizeLevel === 7}
+                disabled={fontSizeLevel === 5}
                 className={`p-1 rounded border disabled:opacity-30 flex items-center justify-center transition ${
                   isSimulatorDark 
                     ? "border-[#2C2C2E] text-[#A1A1AA] hover:bg-[#2C2C2E]" 
@@ -1108,7 +1174,7 @@ export default function App() {
           </div>
 
           {/* PAGES STAGE WITH TWO PAGE MODE / SINGLE PAGE */}
-          <div className="flex-1 flex flex-col md:flex-row gap-8 md:gap-11 py-6 select-none relative overflow-y-auto">
+          <div className="flex-1 flex flex-col md:flex-row gap-8 md:gap-11 py-3 select-none relative overflow-hidden">
             
             {/* Left Page (or Single Page) */}
             <div className={`flex-1 flex flex-col justify-between ${marginClassMap[marginSize]} ${fontClassMap[fontFamily]}`}>
@@ -1119,9 +1185,12 @@ export default function App() {
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 8 }}
                   transition={{ duration: 0.18 }}
-                  className={`${currentFontConfig.className} min-h-[350px]`}
+                  className={`${currentFontConfig.className} min-h-[350px] flex-1 flex flex-col justify-start overflow-hidden`}
                 >
-                  {renderPageParagraphs(pages[currentPage])}
+                  {renderPageParagraphs(
+                    pages[currentPage],
+                    pages[currentPage]?.length < targetChars * 0.95
+                  )}
                 </motion.div>
               </AnimatePresence>
               <div className={`text-[10px] uppercase tracking-wider text-center pt-2 mt-4 font-mono font-bold ${
@@ -1153,12 +1222,15 @@ export default function App() {
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: -8 }}
                     transition={{ duration: 0.18 }}
-                    className={`${currentFontConfig.className} min-h-[350px]`}
+                    className={`${currentFontConfig.className} min-h-[350px] flex-1 flex flex-col justify-start overflow-hidden`}
                   >
                     {currentPage + 1 < pages.length ? (
-                      renderPageParagraphs(pages[currentPage + 1])
+                      renderPageParagraphs(
+                        pages[currentPage + 1],
+                        pages[currentPage + 1]?.length < targetChars * 0.95
+                      )
                     ) : (
-                      <div className="text-[#8E8E93] italic flex items-center justify-center h-full opacity-50 font-sans text-xs">
+                      <div className="text-[#8E8E93] italic flex items-center justify-center h-full opacity-50 font-sans text-xs flex-1">
                         End of Manuscript
                       </div>
                     )}
@@ -1174,8 +1246,8 @@ export default function App() {
           </div>
 
           {/* IMMERSIVE CONTROLS PROGRESS FOOTER */}
-          <div className={`border-t p-3 select-none rounded-xl ${
-            isSimulatorDark ? "border-[#2C2C2E] bg-[#2C2C2E]/10" : "border-stone-200/80 bg-stone-100/40"
+          <div className={`border-t py-1.5 px-0.5 mt-auto select-none w-full ${
+            isSimulatorDark ? "border-[#2C2C2E]/80" : "border-stone-200/80"
           }`}>
             {pages.length > 1 && (
               <div className="px-2 pb-2">
@@ -1331,14 +1403,6 @@ export default function App() {
 
         {/* Action Widgets */}
         <div className="flex items-center gap-4">
-          <a
-            href="https://ai.studio/build"
-            target="_blank"
-            rel="noreferrer"
-            className="text-[10px] tracking-wider uppercase font-bold text-[#A1A1AA] hover:text-[#F2F2F7] transition px-3 py-1.5 rounded bg-[#2C2C2E] border border-[#48484A]"
-          >
-            Google AI Studio
-          </a>
         </div>
       </header>
 
@@ -1346,7 +1410,7 @@ export default function App() {
       <main className="flex-1 flex flex-col p-6 overflow-hidden">
         
         {/* CENTER COLUMN: KINDLE-STYLE CORE WORKSPACE */}
-        <section className="flex-1 flex flex-col gap-5 max-w-5xl mx-auto w-full">
+        <section className="flex-1 flex flex-col gap-5 max-w-7xl mx-auto w-full">
           <div className="border rounded-2xl p-6 flex-1 flex flex-col bg-[#121212] border-[#2C2C2E] text-[#E0E0E0] relative transition-colors duration-300">
             
             {/* DIRECT CONTENT ROOT */}
