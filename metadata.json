@@ -1,0 +1,6 @@
+{
+  "name": "KMP Book Reader Simulator",
+  "description": "A high-fidelity Compose Multiplatform book reader simulator and Kotlin Multiplatform core code generator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
