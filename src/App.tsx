@@ -643,6 +643,7 @@ export default function App() {
   const [fontSizeLevel, setFontSizeLevel] = useState<number>(3); // 1 = Tiny, 2 = Small, 3 = Medium, 4 = Large, 5 = X-Large, 6 = Huge, 7 = Gigantic
   const [fontFamily, setFontFamily] = useState<"serif" | "sans" | "mono">("serif");
   const [marginSize, setMarginSize] = useState<"narrow" | "normal" | "wide">("normal");
+  const [isContinuous, setIsContinuous] = useState<boolean>(true);
   
   // Responsive Dual-Page state for desktop & tablet spread layout
   const [isTwoPageMode, setIsTwoPageMode] = useState<boolean>(
@@ -925,13 +926,26 @@ export default function App() {
   const renderPageParagraphs = (pageText: string) => {
     if (!pageText) return null;
     
-    // Split the page chunk into clean paragraphs using newlines
-    const paragraphs = pageText.split(/\r?\n/);
+    let paragraphs: string[] = [];
+    if (isContinuous) {
+      // Split by double newlines to detect intentional user paragraphs ("unless specified")
+      // and for each paragraph, join single newlines with spaces.
+      const blocks = pageText.split(/(?:\r?\n\s*){2,}/);
+      paragraphs = blocks.map(block => {
+        return block
+          .replace(/\r?\n/g, " ") // join single newlines with space
+          .replace(/\s+/g, " ")   // collapse consecutive spaces
+          .trim();
+      }).filter(p => p.length > 0);
+    } else {
+      // Standard split by any single newline to preserve original linebreaks
+      paragraphs = pageText
+        .split(/\r?\n/)
+        .map(p => p.trim())
+        .filter(p => p.length > 0);
+    }
     
     return paragraphs.map((block, idx) => {
-      const trimmed = block.trim();
-      if (!trimmed) return null;
-      
       // We apply standard margin-bottom for space and text-indent for indentation.
       // Inline styles are used to guarantee these typography qualities hold perfectly across zoom levels, font scale, or any custom display.
       return (
@@ -944,7 +958,7 @@ export default function App() {
             lineHeight: "1.7"
           }}
         >
-          {trimmed}
+          {block}
         </p>
       );
     });
@@ -1022,6 +1036,21 @@ export default function App() {
                   <option value="narrow" className="text-black bg-white">Narrow</option>
                   <option value="normal" className="text-black bg-white">Normal</option>
                   <option value="wide" className="text-black bg-white">Wide</option>
+                </select>
+              </div>
+
+              {/* Paragraph Formatting Mode */}
+              <div className="flex items-center gap-1.5 border-l border-[#2C2C2E]/25 pl-4">
+                <span className="text-[10px] uppercase tracking-wider font-semibold text-[#A1A1AA]">Format:</span>
+                <select 
+                  value={isContinuous ? "continuous" : "literal"} 
+                  onChange={(e: any) => setIsContinuous(e.target.value === "continuous")}
+                  className={`bg-transparent focus:outline-none font-semibold cursor-pointer text-[10px] uppercase tracking-wider ${
+                    isSimulatorDark ? "text-[#A1A1AA]" : "text-stone-700"
+                  }`}
+                >
+                  <option value="continuous" className="text-black bg-white">Continuous</option>
+                  <option value="literal" className="text-black bg-white">Original Linebreaks</option>
                 </select>
               </div>
             </div>
@@ -1484,14 +1513,18 @@ export default function App() {
             </div>
 
             {/* Layout diagnostic parameters */}
-            <div className="w-full grid grid-cols-2 mt-4 pt-3 border-t text-[10px] text-[#8E8E93] gap-x-4 border-[#2C2C2E]">
+            <div className="w-full grid grid-cols-3 mt-4 pt-3 border-t text-[10px] text-[#8E8E93] gap-x-4 border-[#2C2C2E]">
               <div>
                 <span className="block uppercase tracking-wider text-[#8E8E93]/70">Font Family:</span>
                 <span className="font-mono text-[11px] font-bold uppercase">{fontFamily}</span>
               </div>
+              <div className="text-center">
+                <span className="block uppercase tracking-wider text-[#8E8E93]/70">Formatting:</span>
+                <span className="font-mono text-[11px] font-bold uppercase">{isContinuous ? "Continuous" : "Original"}</span>
+              </div>
               <div className="text-right">
                 <span className="block uppercase tracking-wider text-[#8E8E93]/70">Words Per Page (Est):</span>
-                <span className="font-mono text-[11px] font-bold">
+                <span className="font-mono text-[#D1D1D6] text-[11px] font-bold">
                   ~{Math.round(totalWords / (pages.length || 1))}
                 </span>
               </div>
